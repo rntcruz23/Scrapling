@@ -43,22 +43,68 @@ def _apply_regex(text: str, pattern: str) -> str | None:
 # Core extraction
 # ---------------------------------------------------------------------------
 
+def _parse_number(value) -> float | None:
+    """
+    Parse a number written with any common thousands/decimal convention.
+
+    - Both "." and "," present: the last one is the decimal separator
+      ("1.234,56" → 1234.56, "1,234.56" → 1234.56).
+    - One separator repeated: thousands grouping ("1.400.000" → 1400000).
+    - One separator once: thousands if exactly 3 digits follow and 1–3 non-zero
+      digits precede it ("120.000" → 120000, "120,000" → 120000); decimal
+      otherwise ("12,5" → 12.5, "0.125" → 0.125, "1234.567" → 1234.567).
+      Ambiguous case: "12.500" is read as 12500, which is right for prices.
+    - A minus sign counts only in front of the number ("-5" → -5); a dash
+      between digits ("2 - 80") makes the value unparseable.
+
+    Currency symbols, spaces and other text are ignored. Returns None when no
+    number can be read.
+    """
+    s = re.sub(r"[^\d.,-]", "", str(value))
+    negative = s.startswith("-")
+    if "-" in s[1:]:
+        return None
+    s = s.lstrip("-").rstrip(".,")
+    if not s or not any(c.isdigit() for c in s):
+        return None
+    if s[0] in ".,":
+        s = "0" + s
+
+    if "." in s and "," in s:
+        decimal = "." if s.rfind(".") > s.rfind(",") else ","
+        thousands = "," if decimal == "." else "."
+        s = s.replace(thousands, "")
+        if s.count(decimal) > 1:
+            return None
+        s = s.replace(decimal, ".")
+    elif "." in s or "," in s:
+        sep = "." if "." in s else ","
+        parts = s.split(sep)
+        if len(parts) > 2:
+            s = "".join(parts)
+        else:
+            head, tail = parts
+            if len(tail) == 3 and 1 <= len(head) <= 3 and head != "0":
+                s = head + tail
+            else:
+                s = head + "." + tail
+
+    try:
+        number = float(s)
+    except ValueError:
+        return None
+    return -number if negative else number
+
+
 def _coerce(value, type_name: str | None):
     """Apply optional type coercion to a single extracted string value."""
     if type_name is None or value is None:
         return value
-    if type_name == "int":
-        # Strip anything that isn't a digit or minus sign before converting
-        cleaned = re.sub(r"[^\d-]", "", str(value))
-        return int(cleaned) if cleaned else None
-    if type_name == "float":
-        # Strip anything that isn't a digit, dot, comma, or minus; normalise comma→dot
-        cleaned = re.sub(r"[^\d.,-]", "", str(value)).replace(",", ".")
-        # If multiple dots remain (e.g. "1.400.000"), keep only the last as decimal
-        parts = cleaned.split(".")
-        if len(parts) > 2:
-            cleaned = "".join(parts[:-1]) + "." + parts[-1]
-        return float(cleaned) if cleaned else None
+    if type_name in ("int", "float"):
+        number = _parse_number(value)
+        if number is None:
+            return None
+        return int(number) if type_name == "int" else number
     return str(value)
 
 
