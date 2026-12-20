@@ -17,6 +17,10 @@ import yaml
 
 FETCHER_TYPES = ("http", "stealth", "dynamic")
 OUTPUT_TYPES = ("json", "csv", "stdout")
+STEALTH_ONLY_OPTIONS = ("solve_cloudflare", "block_webrtc", "hide_canvas")
+BOOL_FETCHER_OPTIONS = (
+    "real_chrome", "network_idle", "block_ads", "disable_resources", *STEALTH_ONLY_OPTIONS,
+)
 
 
 class ConfigError(ValueError):
@@ -67,6 +71,12 @@ class FetcherOptions:
     network_idle: bool = False      # Wait until no network activity for 500 ms
     block_ads: bool = False         # Block ~3,500 known ad/tracking domains
     disable_resources: bool = False # Drop images/fonts/media for speed
+    locale: Optional[str] = None    # Browser locale, e.g. "pt-PT"
+    timezone_id: Optional[str] = None  # Browser timezone, e.g. "Europe/Lisbon"
+    # Stealth fetcher only
+    solve_cloudflare: bool = False  # Solve Cloudflare "Just a moment..." / Turnstile challenges
+    block_webrtc: bool = False      # Stop WebRTC leaking the real IP when using a proxy
+    hide_canvas: bool = False       # Add noise to canvas fingerprinting
 
 
 @dataclass
@@ -231,15 +241,22 @@ def _parse_fetcher_options(raw: Any) -> FetcherOptions:
             raise ConfigError("fetcher_options.extra_headers: all keys and values must be strings")
         opts.extra_headers = eh
 
-    for bool_key in ("real_chrome", "network_idle", "block_ads", "disable_resources"):
+    for bool_key in BOOL_FETCHER_OPTIONS:
         if bool_key in raw:
             if not isinstance(raw[bool_key], bool):
                 raise ConfigError(f"fetcher_options.{bool_key}: must be true or false")
             setattr(opts, bool_key, raw[bool_key])
 
+    for str_key in ("locale", "timezone_id"):
+        if str_key in raw:
+            value = raw[str_key]
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ConfigError(f"fetcher_options.{str_key}: must be a non-empty string")
+            setattr(opts, str_key, value)
+
     unknown = set(raw) - {
-        "impersonate", "http3", "proxy", "extra_headers",
-        "real_chrome", "network_idle", "block_ads", "disable_resources",
+        "impersonate", "http3", "proxy", "extra_headers", "locale", "timezone_id",
+        *BOOL_FETCHER_OPTIONS,
     }
     if unknown:
         raise ConfigError(f"fetcher_options: unknown key(s): {', '.join(sorted(unknown))}")
@@ -345,6 +362,12 @@ def load_config(path: str | Path) -> ScrapeConfig:
         )
 
     fetcher_options = _parse_fetcher_options(raw.get("fetcher_options"))
+    if fetcher != "stealth":
+        used = [k for k in STEALTH_ONLY_OPTIONS if getattr(fetcher_options, k)]
+        if used:
+            raise ConfigError(
+                f"fetcher_options.{used[0]} requires 'fetcher: stealth' (got '{fetcher}')"
+            )
     request_options = _parse_request_options(raw.get("request_options"))
 
     items = _parse_items(raw["items"]) if "items" in raw else None

@@ -84,12 +84,12 @@ class FetcherWrapper:
         if cfg.fetcher == "stealth":
             from scrapling.fetchers.stealth_chrome import StealthyFetcher
 
-            return StealthyFetcher.fetch(url, **_browser_kwargs(fo, ro))
+            return StealthyFetcher.fetch(url, **_browser_kwargs(fo, ro, stealth=True))
 
         if cfg.fetcher == "dynamic":
             from scrapling.fetchers.chrome import DynamicFetcher
 
-            return DynamicFetcher.fetch(url, **_browser_kwargs(fo, ro))
+            return DynamicFetcher.fetch(url, **_browser_kwargs(fo, ro, stealth=False))
 
         raise ValueError(f"Unknown fetcher type: {cfg.fetcher!r}")
 
@@ -98,7 +98,7 @@ class FetcherWrapper:
 # Helpers
 # ------------------------------------------------------------------
 
-def _browser_kwargs(fo, ro) -> dict:
+def _browser_kwargs(fo, ro, stealth: bool) -> dict:
     """Build the kwargs dict for StealthyFetcher / DynamicFetcher.fetch()."""
     kwargs: dict = {}
 
@@ -121,6 +121,16 @@ def _browser_kwargs(fo, ro) -> dict:
         kwargs["block_ads"] = True
     if fo.disable_resources:
         kwargs["disable_resources"] = True
+    if fo.locale:
+        kwargs["locale"] = fo.locale
+    if fo.timezone_id:
+        kwargs["timezone_id"] = fo.timezone_id
+
+    if stealth:
+        # Only StealthyFetcher accepts these (load_config rejects them otherwise).
+        for key in ("solve_cloudflare", "block_webrtc", "hide_canvas"):
+            if getattr(fo, key):
+                kwargs[key] = True
 
     return kwargs
 
